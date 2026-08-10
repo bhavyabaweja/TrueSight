@@ -1,0 +1,17 @@
+# Environment variables / secrets
+.env
+*.env
+!.env.example
+
+# Python
+venv/
+__pycache__/
+*.pyc
+
+# Backend runtime data
+backend/cache/
+backend/storage/
+backend/__pycache__/
+
+# Node
+frontend/node_modules/
