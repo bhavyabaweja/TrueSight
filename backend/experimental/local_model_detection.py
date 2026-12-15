@@ -1,4 +1,4 @@
-# backend/deepfake_detection.py
+# backend/experimental/local_model_detection.py  (experimental, not used by the app)
 # Deepfake Detection Module using pretrained models
 # Supports government datasets: KoDF, FaceForensics++, DFDC
 # Implements Microsoft STRIDE threat model considerations
