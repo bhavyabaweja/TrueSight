@@ -6,6 +6,7 @@ import io
 import os
 import hashlib
 import tempfile
+from fractions import Fraction
 from typing import Tuple, List
 
 import numpy as np
@@ -178,6 +179,22 @@ def extract_watermark_image(img_bgr: np.ndarray, payload_bits=256, quant=32.0, s
 
 
 
+def _extract_frames(in_path: str, out_pattern: str) -> None:
+    """Dump every frame of a video to numbered PNGs (no duplication or dropping).
+
+    FFmpeg >= 5.1 uses `-fps_mode passthrough`; the older `-vsync 0` was removed in
+    FFmpeg 8/9, but is the only spelling very old builds understand, so try both.
+    """
+    try:
+        ffmpeg.input(in_path).output(out_pattern, fps_mode="passthrough") \
+            .overwrite_output().run(quiet=True, capture_stderr=True)
+    except ffmpeg.Error as e:
+        if b"Unrecognized option" not in (e.stderr or b""):
+            raise
+        ffmpeg.input(in_path).output(out_pattern, vsync=0) \
+            .overwrite_output().run(quiet=True, capture_stderr=True)
+
+
 def embed_watermark_video_bytes(input_bytes: bytes, payload: bytes, frames_stride=10, quant=32.0, seed=42) -> bytes:
     """
     input_bytes: raw video bytes
@@ -199,7 +216,7 @@ def embed_watermark_video_bytes(input_bytes: bytes, payload: bytes, frames_strid
             # Get video info
             probe = ffmpeg.probe(in_path)
             video_info = next(stream for stream in probe['streams'] if stream['codec_type'] == 'video')
-            original_framerate = eval(video_info['avg_frame_rate'])
+            original_framerate = float(Fraction(video_info['avg_frame_rate']))
             print(f"📊 Video info: {video_info['width']}x{video_info['height']}, {original_framerate} fps")
         except Exception as e:
             original_framerate = 25
@@ -207,13 +224,7 @@ def embed_watermark_video_bytes(input_bytes: bytes, payload: bytes, frames_strid
 
         # Extract frames
         try:
-            (
-                ffmpeg
-                .input(in_path)
-                .output(os.path.join(frames_dir, "frame_%05d.png"), vsync=0)
-                .overwrite_output()
-                .run(quiet=True, capture_stderr=True)
-            )
+            _extract_frames(in_path, os.path.join(frames_dir, "frame_%05d.png"))
         except Exception as e:
             print(f"❌ Frame extraction failed: {e}")
             raise
@@ -271,13 +282,7 @@ def extract_watermark_from_video_bytes(video_bytes: bytes, frames_to_check=5, pa
         
         # Extract frames
         try:
-            (
-                ffmpeg
-                .input(in_path)
-                .output(os.path.join(frames_dir, "frame_%05d.png"), vsync=0)
-                .overwrite_output()
-                .run(quiet=True, capture_stderr=True)
-            )
+            _extract_frames(in_path, os.path.join(frames_dir, "frame_%05d.png"))
         except Exception as e:
             print(f"❌ Frame extraction failed: {e}")
             return []

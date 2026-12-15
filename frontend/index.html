@@ -383,7 +383,7 @@
         0 8px 24px rgba(0, 0, 0, 0.2);
     }
 
-    textarea, select, input[type="number"] {
+    textarea, select, input[type="number"], input[type="password"] {
       width: 100%;
       padding: 16px 18px;
       border: 2px solid var(--border-light);
@@ -402,14 +402,14 @@
       line-height: 1.6;
     }
 
-    select, input[type="number"] {
+    select, input[type="number"], input[type="password"] {
       font-family: 'Inter', sans-serif;
       min-height: auto;
       cursor: pointer;
       font-weight: 500;
     }
 
-    textarea:focus, select:focus, input[type="number"]:focus {
+    textarea:focus, select:focus, input[type="number"]:focus, input[type="password"]:focus {
       outline: none;
       border-color: var(--primary);
       box-shadow: 
@@ -859,9 +859,13 @@
         <div class="badge info">
           🎓 MIT Manipal Academic Project
         </div>
-        <div class="badge success">
-          🌐 Cloud AI Detection Active • 90-95% Accuracy
+        <div class="badge info" id="detectBadge">
+          🔍 Checking detection status...
         </div>
+      </div>
+      <div id="apiKeyBox" style="display:none; max-width: 420px; margin: 20px auto 0; text-align: left;">
+        <label for="apiKeyInput" style="display:block; margin-bottom: 8px;">🔐 This server requires an API key</label>
+        <input type="password" id="apiKeyInput" placeholder="Enter API key" autocomplete="off">
       </div>
     </header>
 
@@ -1010,7 +1014,7 @@
           <h2>Deepfake Detection</h2>
         </div>
         <p class="card-description">
-          Detect deepfake images and videos using cloud-based AI (Sightengine API). Achieves 90-95% accuracy with real-time analysis and highlighted suspicious regions.
+          Estimate how likely an image or video is AI-generated or manipulated. Uses a cloud detection API when configured, otherwise a weak local heuristic. Results show a probability and a colored overlay, not the exact manipulated regions.
         </p>
         
         <div class="input-group">
@@ -1038,7 +1042,7 @@
               <span class="label-icon">🎞️</span>
               Frames to Analyze
             </label>
-            <input type="number" id="detectFramesToCheck" value="10" min="1" max="50">
+            <input type="number" id="detectFramesToCheck" value="10" min="1" max="30">
           </div>
         </div>
         
@@ -1056,7 +1060,7 @@
         </div>
         
         <div class="note">
-          <strong>🔬 Detection Method:</strong> Uses Sightengine Cloud API (90-95% accuracy) for primary detection with local fallback. Analyzes facial features, artifacts, and AI-generation patterns. Free tier: 500 detections/day.
+          <strong>🔬 Detection Method:</strong> Uses a cloud detection API (Sightengine or Hive) when credentials are configured on the server, with a local frequency-based fallback (~60% accuracy) otherwise. Videos are sampled frame by frame. Treat results as an estimate, not proof.
         </div>
       </div>
     </div>
@@ -1151,6 +1155,108 @@ function showResult(elementId, message, type = 'info') {
   el.className = `result show ${type}`;
 }
 
+// ---------------------------------------------------------------------------
+// API key (only needed when the server sets TRUESIGHT_API_KEY). Kept in
+// sessionStorage for this tab only.
+// ---------------------------------------------------------------------------
+function apiFetch(url, opts = {}) {
+  const key = sessionStorage.getItem('truesight_api_key');
+  const headers = Object.assign({}, opts.headers || {}, key ? { 'X-API-Key': key } : {});
+  return fetch(url, Object.assign({}, opts, { headers }));
+}
+
+// ---------------------------------------------------------------------------
+// Client-side Ed25519 (WebCrypto). Private keys never have to leave the browser:
+// the file's SHA-256 digest is signed here and only the signature + public key
+// are uploaded. Key format matches the server (hex of the 32-byte seed).
+// ---------------------------------------------------------------------------
+const ED25519_PKCS8_PREFIX = new Uint8Array([0x30,0x2e,0x02,0x01,0x00,0x30,0x05,0x06,0x03,0x2b,0x65,0x70,0x04,0x22,0x04,0x20]);
+const bytesToHex = b => Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+const hexToBytes = h => Uint8Array.from(h.match(/../g), x => parseInt(x, 16));
+function b64urlToBytes(s) {
+  const b64 = s.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((s.length + 3) % 4);
+  return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+}
+
+let _ed25519Supported = null;
+async function supportsEd25519() {
+  if (_ed25519Supported !== null) return _ed25519Supported;
+  try {
+    await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+    _ed25519Supported = true;
+  } catch (_) {
+    _ed25519Supported = false;  // old browser, or page not served from https/localhost
+  }
+  return _ed25519Supported;
+}
+
+async function generateKeypairClient() {
+  const kp = await crypto.subtle.generateKey({ name: 'Ed25519' }, true, ['sign', 'verify']);
+  const pkcs8 = new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKey));
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
+  return { private_key_hex: bytesToHex(pkcs8.slice(-32)), public_key_hex: bytesToHex(raw) };
+}
+
+async function signFileClient(privHex, file) {
+  if (!/^[0-9a-fA-F]{64}$/.test(privHex)) {
+    throw new Error('Invalid private key (expected 64 hex characters)');
+  }
+  const pkcs8 = new Uint8Array(ED25519_PKCS8_PREFIX.length + 32);
+  pkcs8.set(ED25519_PKCS8_PREFIX);
+  pkcs8.set(hexToBytes(privHex), ED25519_PKCS8_PREFIX.length);
+  const key = await crypto.subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, true, ['sign']);
+  const publicKey = b64urlToBytes((await crypto.subtle.exportKey('jwk', key)).x);
+  const digest = await crypto.subtle.digest('SHA-256', await file.arrayBuffer());
+  const signature = new Uint8Array(await crypto.subtle.sign({ name: 'Ed25519' }, key, digest));
+  return { signature_hex: bytesToHex(signature), public_key_hex: bytesToHex(publicKey) };
+}
+
+// Turn a failed fetch response into a readable message. Handles the API's
+// {"error": "..."} bodies, FastAPI's {"detail": ...}, and non-JSON bodies (e.g. proxy errors).
+async function errorMessage(r) {
+  let msg = '';
+  try {
+    const j = await r.clone().json();
+    const raw = j.error || j.detail || j.message || j;
+    msg = typeof raw === 'string' ? raw : JSON.stringify(raw);
+  } catch (_) {
+    try { msg = (await r.text()).trim().slice(0, 300); } catch (__) { /* ignore */ }
+  }
+  if (!msg) {
+    if (r.status === 413) msg = 'File too large.';
+    else if (r.status === 429) msg = 'Too many requests. Please wait a moment and try again.';
+    else msg = `Request failed (HTTP ${r.status}).`;
+  }
+  return msg;
+}
+
+// Show which detection backend the server is actually using.
+(async function updateDetectionBadge() {
+  const badge = document.getElementById('detectBadge');
+  if (!badge) return;
+  try {
+    const r = await fetch('/health');
+    const health = await r.json();
+    const d = health.detection;
+    if (health.auth_required) {
+      const box = document.getElementById('apiKeyBox');
+      const input = document.getElementById('apiKeyInput');
+      box.style.display = 'block';
+      input.value = sessionStorage.getItem('truesight_api_key') || '';
+      input.addEventListener('input', () => sessionStorage.setItem('truesight_api_key', input.value.trim()));
+    }
+    if (d && d.mode === 'cloud') {
+      badge.className = 'badge success';
+      badge.textContent = `🌐 Cloud AI detection: ${d.provider}`;
+    } else {
+      badge.className = 'badge info';
+      badge.textContent = '⚠️ Local fallback detection (~60% accuracy) - API credentials not configured';
+    }
+  } catch (_) {
+    badge.textContent = '🔍 Detection status unavailable';
+  }
+})();
+
 function setButtonLoading(buttonId, loading) {
   const btn = document.getElementById(buttonId);
   const textSpan = btn.querySelector('.btn-text');
@@ -1172,10 +1278,14 @@ document.getElementById('gen').onclick = async () => {
   setButtonLoading('gen', true);
   
   try {
-    const r = await fetch('/keys/new');
-    if (!r.ok) throw new Error('Failed to generate keys');
-    
-    const j = await r.json();
+    let j;
+    if (await supportsEd25519()) {
+      j = await generateKeypairClient();   // generated in the browser; never sent anywhere
+    } else {
+      const r = await apiFetch('/keys/new');  // fallback: server generates the pair
+      if (!r.ok) throw new Error(await errorMessage(r));
+      j = await r.json();
+    }
     
     const keysDisplay = document.getElementById('keys');
     keysDisplay.innerHTML = `
@@ -1235,7 +1345,16 @@ document.getElementById('wm_submit').onclick = async () => {
   try {
     const form = new FormData();
     form.append('file', f);
-    form.append('private_key_hex', privKey);
+
+    let signedLocally = false;
+    if (await supportsEd25519()) {
+      const s = await signFileClient(privKey, f);
+      form.append('signature_hex', s.signature_hex);
+      form.append('public_key_hex', s.public_key_hex);
+      signedLocally = true;
+    } else {
+      form.append('private_key_hex', privKey);  // fallback: server signs; key is not stored
+    }
 
     let endpoint;
     if (mediaType === 'image') {
@@ -1246,7 +1365,7 @@ document.getElementById('wm_submit').onclick = async () => {
       form.append('frame_stride', frameStride);
     }
 
-    const r = await fetch(endpoint, { method: 'POST', body: form });
+    const r = await apiFetch(endpoint, { method: 'POST', body: form });
 
     if (r.ok) {
       const blob = await r.blob();
@@ -1264,15 +1383,17 @@ document.getElementById('wm_submit').onclick = async () => {
       let resultMsg = `✅ Success! Watermarked ${mediaType} downloaded.\n\n`;
       resultMsg += `🔒 The ${mediaType} has been cryptographically signed.\n`;
       resultMsg += `🔍 Use the verification tool to check authenticity.\n\n`;
+      resultMsg += signedLocally
+        ? `🔑 Signed in your browser - your private key was not sent to the server.\n`
+        : `⚠️ This browser cannot sign locally, so your private key was sent to the server for signing (it is not stored).\n`;
       resultMsg += `⚠️ Save your private key for future verifications.`;
       
       showResult('wm_result', resultMsg, 'success');
     } else {
-      const err = await r.text();
-      showResult('wm_result', '❌ Error: ' + err, 'error');
+      showResult('wm_result', '❌ Error: ' + await errorMessage(r), 'error');
     }
   } catch (e) {
-    showResult('wm_result', '❌ Network error: ' + e.message, 'error');
+    showResult('wm_result', '❌ ' + (e instanceof TypeError ? 'Network error: ' : '') + e.message, 'error');
   } finally {
     setButtonLoading('wm_submit', false);
   }
@@ -1319,7 +1440,11 @@ document.getElementById('ver_submit').onclick = async () => {
       form.append('frames_to_check', framesToCheck);
     }
     
-    const r = await fetch(endpoint, { method: 'POST', body: form });
+    const r = await apiFetch(endpoint, { method: 'POST', body: form });
+    if (!r.ok) {
+      showResult('ver_result', '❌ Error: ' + await errorMessage(r), 'error');
+      return;
+    }
     const j = await r.json();
     
     if (r.ok) {
@@ -1382,7 +1507,7 @@ document.getElementById('detect_submit').onclick = async () => {
     }
     
     // Show loading message
-    showResult('detect_result', '⏳ Analyzing with Cloud AI (Sightengine)...', 'info');
+    showResult('detect_result', '⏳ Analyzing...', 'info');
     
     const form = new FormData();
     form.append('file', f);
@@ -1398,7 +1523,11 @@ document.getElementById('detect_submit').onclick = async () => {
       }
     }
 
-    const r = await fetch(endpoint, { method: 'POST', body: form });
+    const r = await apiFetch(endpoint, { method: 'POST', body: form });
+    if (!r.ok) {
+      showResult('detect_result', '❌ Error: ' + await errorMessage(r), 'error');
+      return;
+    }
     const j = await r.json();
 
     if (r.ok) {
