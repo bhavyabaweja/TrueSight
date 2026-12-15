@@ -1458,7 +1458,7 @@ document.getElementById('ver_submit').onclick = async () => {
         if (mediaType === 'video') {
           resultMsg += `Frames checked: ${j.frames_checked}\n`;
         }
-        resultMsg += `Signature: ${j.extracted_signature?.substring(0, 32) || 'N/A'}...`;
+        resultMsg += `Signature: ${(j.extracted_signature || j.extracted_signature_hex)?.substring(0, 32) || 'N/A'}...`;
         showResult('ver_result', resultMsg, 'success');
       } else {
         resultMsg = `❌ ${mediaType.toUpperCase()} VERIFICATION FAILED\n\n`;
@@ -1471,7 +1471,7 @@ document.getElementById('ver_submit').onclick = async () => {
         if (mediaType === 'video') {
           resultMsg += `Frames processed: ${j.frames_checked || 0}\n`;
         }
-        resultMsg += `Extracted: ${j.extracted_signature?.substring(0, 32) || 'N/A'}...`;
+        resultMsg += `Extracted: ${(j.extracted_signature || j.extracted_signature_hex)?.substring(0, 32) || 'N/A'}...`;
         showResult('ver_result', resultMsg, 'error');
       }
     } else {
