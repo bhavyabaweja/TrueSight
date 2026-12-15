@@ -146,7 +146,3 @@ This is an academic prototype, and it is honest about it:
 ## Tech stack
 
 Python · FastAPI · Uvicorn · OpenCV · NumPy · PyWavelets · PyNaCl (Ed25519) · FFmpeg · WebCrypto · vanilla JavaScript · pytest · GitHub Actions · Sightengine / Hive APIs
-
-## Credits
-
-Academic project at **MIT Manipal** (Computer and Communication Engineering), built by Bhavya, Aanyaa and Mayurika.
