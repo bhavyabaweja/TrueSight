@@ -106,9 +106,9 @@ detection results. **Private keys are never stored** – the user must keep them
   is not shared across workers, and ignores `X-Forwarded-For`. Behind a reverse proxy, limit there too.
 - Detection quality depends on the third-party API; the local fallback is weak.
 - Verification requires the original file (the signature covers the original bytes).
-- `backend/deepfake_detection.py` is an earlier, unused local-model experiment kept
+- `backend/experimental/local_model_detection.py` is an earlier, unused local-model experiment kept
   for reference; the app imports `deepfake_detection_api.py`.
-- `backend/test_api.py` is a manual smoke script; the automated suite is in `backend/tests/`.
+- `backend/smoke_test_detection.py` is a manual smoke script; the automated suite is in `backend/tests/`.
 - The video watermark/verify test only runs when `ffmpeg` is installed (it passed with FFmpeg 9.0.2 on Windows). Frame extraction supports both `-fps_mode` (FFmpeg >= 5.1) and the older `-vsync`; `ffprobe` is optional (without it the frame rate defaults to 25).
 - Datasets such as KoDF, FaceForensics++ and DFDC are noted as possible future
   fine-tuning data; no model is trained or fine-tuned in this project.
@@ -116,7 +116,7 @@ detection results. **Private keys are never stored** – the user must keep them
 ## Testing
 ```powershell
 cd backend
-python test_api.py     # manual smoke test of the detection pipeline
+python smoke_test_detection.py     # manual smoke test of the detection pipeline
 ```
 
 ## References

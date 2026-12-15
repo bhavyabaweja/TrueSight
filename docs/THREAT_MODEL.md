@@ -273,13 +273,6 @@ This document applies Microsoft's STRIDE threat modeling framework to the TrueSi
 
 ---
 
-## Notes for Instructors
+## Scope and Status
 
-This threat model demonstrates:
-1. **Systematic Threat Analysis**: Using STRIDE framework to identify security threats
-2. **Honest Assessment**: Each mitigation is marked implemented, partial, or not implemented
-3. **Microsoft Threat Modeling**: Applied STRIDE methodology comprehensively
-4. **Real-world Security**: Addresses actual security concerns in media processing systems
-
-The implementation is suitable for academic demonstration; the items marked ❌ must be addressed before any real-world deployment.
-
+This threat model describes the application as shipped in this repository. Each mitigation is marked implemented (✅), partial (⚠️) or not implemented (❌) based on what the code actually does, not on intent. Items marked ❌ or ⚠️ should be addressed before any real-world deployment; the project is an academic prototype.
