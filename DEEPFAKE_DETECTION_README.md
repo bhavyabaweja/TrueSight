@@ -109,7 +109,7 @@ detection results. **Private keys are never stored** – the user must keep them
 - `backend/deepfake_detection.py` is an earlier, unused local-model experiment kept
   for reference; the app imports `deepfake_detection_api.py`.
 - `backend/test_api.py` is a manual smoke script; the automated suite is in `backend/tests/`.
-- Video flows are covered by a test that only runs when `ffmpeg` is installed; it has not been run in every environment.
+- The video watermark/verify test only runs when `ffmpeg` is installed (it passed with FFmpeg 9.0.2 on Windows). Frame extraction supports both `-fps_mode` (FFmpeg >= 5.1) and the older `-vsync`; `ffprobe` is optional (without it the frame rate defaults to 25).
 - Datasets such as KoDF, FaceForensics++ and DFDC are noted as possible future
   fine-tuning data; no model is trained or fine-tuned in this project.
 

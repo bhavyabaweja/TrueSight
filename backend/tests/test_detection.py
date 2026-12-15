@@ -52,3 +52,30 @@ def test_provider_failure_falls_back_to_local(monkeypatch):
     img = np.random.default_rng(12345).integers(0, 255, (128, 128, 3), dtype=np.uint8)
     result = api.detect_deepfake_image(img)
     assert result["method"] == "local_heuristic"
+
+
+def test_detect_video_local_fallback(client):
+    """Video detection samples frames with OpenCV only (no ffmpeg executable needed)."""
+    import tempfile
+    from pathlib import Path
+
+    import cv2
+    import numpy as np
+
+    path = Path(tempfile.mkdtemp()) / "clip.mp4"
+    writer = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), 10, (320, 240))
+    rng = np.random.default_rng(5)
+    for _ in range(10):
+        writer.write(rng.integers(0, 255, (240, 320, 3), dtype=np.uint8))
+    writer.release()
+
+    r = client.post(
+        "/detect/video",
+        files={"file": ("clip.mp4", path.read_bytes(), "video/mp4")},
+        data={"frames_to_check": 4},
+    )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["frames_analyzed"] == 4
+    assert len(body["frame_results"]) == 4
+    assert 0 <= body["fake_probability"] <= 1
