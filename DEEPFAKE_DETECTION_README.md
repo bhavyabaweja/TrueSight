@@ -1,237 +1,126 @@
-# Deepfake Detection Feature - Implementation Guide
+# TrueSight – Watermarking, Verification & Deepfake Detection
 
 ## Overview
-This document describes the deepfake detection feature added to the TrueSight system, which uses pretrained machine learning models and supports government datasets.
+TrueSight is a FastAPI service with a single-page frontend that can:
 
-## Features Implemented
+1. **Watermark** images/videos with an Ed25519 digital signature (DWT-QIM embedding).
+2. **Verify** a watermarked file against its original and a public key.
+3. **Detect** likely AI-generated / deepfake media via a cloud API, with a local fallback.
 
-### 1. Deepfake Detection for Images
-- **Endpoint**: `POST /detect/image`
-- **Functionality**: 
-  - Analyzes images for deepfake characteristics
-  - Uses frequency domain analysis
-  - Checks color consistency
-  - Detects faces and analyzes face regions
-  - Generates probability scores (0-100%)
-  - Highlights suspicious regions with heatmaps
+## Setup
 
-### 2. Deepfake Detection for Videos
-- **Endpoint**: `POST /detect/video`
-- **Functionality**:
-  - Analyzes multiple frames from videos
-  - Configurable number of frames to check
-  - Frame-by-frame analysis results
-  - Overall probability score
-  - Aggregated confidence metrics
-
-### 3. Suspicious Region Highlighting
-- **Heatmap Visualization**: 
-  - Red regions indicate high suspicion
-  - Overlay on original image
-  - Base64 encoded for frontend display
-  - Gaussian heat distribution for smooth visualization
-
-### 4. Probability Scores
-- **Output Format**:
-  - Fake probability percentage (0-100%)
-  - Confidence level (HIGH/MEDIUM/LOW)
-  - Per-region confidence scores
-  - Frame-by-frame scores for videos
-
-## Technical Implementation
-
-### Detection Methods
-
-#### 1. Frequency Domain Analysis
-- **FFT Analysis**: Detects inconsistencies in frequency patterns
-- **High-Frequency Ratio**: Identifies anomalies in high-frequency components
-- **Phase Consistency**: Real images have more consistent phases
-- **Grid Pattern Detection**: Identifies GAN-generated artifacts
-
-#### 2. Color Consistency Analysis
-- **LAB Color Space**: Better color analysis than RGB
-- **Edge Detection**: Identifies artifacts at boundaries
-- **Color Channel Correlation**: Real images have natural correlations
-- **Channel Statistics**: Detects unnatural color distributions
-
-#### 3. Face Region Detection
-- **Haar Cascade**: OpenCV face detection
-- **Region Analysis**: Analyzes each detected face separately
-- **Padding**: Adds margin around faces for better analysis
-
-### Supported Datasets
-
-The system is designed to work with government datasets:
-
-1. **KoDF (Korean DeepFake Detection Dataset)**
-   - Developed by Korean Ministry of Science and ICT (MSIT)
-   - Supported by National Information Society Agency (NIA)
-   - Large-scale Korean subject videos
-
-2. **FaceForensics++**
-   - Academic/government-backed dataset
-   - Over 500,000 frames from 1,004 videos
-   - Multiple manipulation methods
-
-3. **DFDC (Deepfake Detection Challenge)**
-   - Facebook/Meta dataset
-   - Over 100,000 videos
-   - Various deepfake generation methods
-
-## API Usage
-
-### Image Detection
-```bash
-curl -X POST "http://localhost:8000/detect/image" \
-  -F "file=@test_image.jpg"
+```powershell
+pip install -r requirements.txt
+copy backend\.env.example backend\.env   # then fill in your API credentials
+cd backend
+python main.py              # http://localhost:8000  (docs at /docs)
 ```
 
-**Response**:
+### Configuration (environment variables / `.env`)
+
+| Variable | Purpose |
+|---|---|
+| `DEEPFAKE_API_PROVIDER` | `sightengine` (default), `hive`, or `local` |
+| `SIGHTENGINE_API_USER`, `SIGHTENGINE_API_SECRET` | Sightengine credentials |
+| `HIVE_API_KEY` | Hive credentials (only if provider is `hive`) |
+| `MAX_IMAGE_MB` / `MAX_VIDEO_MB` | Upload size limits (defaults 25 / 200). Larger uploads get HTTP 413 |
+| `MAX_FRAMES_TO_CHECK` | Upper bound for `frames_to_check` (default 30); values are clamped to 1..max |
+| `RATE_LIMIT_HEAVY_PER_MIN` / `RATE_LIMIT_LIGHT_PER_MIN` | Per-IP requests/minute for `/watermark`, `/verify`, `/detect` (default 20) and `/keys` (default 60). `0` disables. Exceeding returns HTTP 429 with `Retry-After` |
+| `TRUESIGHT_API_KEY` | If set, every API call must send `X-API-Key: <value>` (the web UI shows a password box). Unset = open access |
+| `ALLOWED_ORIGINS` | Comma-separated CORS origins (default: `localhost:8000`) |
+| `ENABLE_DEBUG_ENDPOINTS` | Set to `1` to enable `/debug_simple` (dev only) |
+
+Credentials are **never** hardcoded (they are read from the environment or `backend/.env`). Without them, detection falls back to the
+local heuristic (~60 % accuracy, flagged with a `warning` in the response).
+`ffmpeg` must be installed for video watermarking.
+
+### Running the tests
+```powershell
+pip install -r requirements-dev.txt
+pytest
+```
+Tests run against a temporary working directory, force the local detector, and never
+call external APIs. `test_video.py` needs `ffmpeg` on PATH and is skipped otherwise.
+
+## Signing model
+The signature covers **SHA-256 of the original file**, using Ed25519 (private key = 32-byte seed
+as 64 hex characters, public key = 64 hex characters).
+
+- **Client-side signing (default in the web UI):** the browser (WebCrypto Ed25519) generates keys
+  and signs the file locally, then uploads only the file, the signature and the public key. The
+  server checks the signature against the uploaded file before embedding it. Private keys never
+  leave the browser. Requires a browser with Ed25519 WebCrypto support and a secure context
+  (`https://` or `localhost`).
+- **Legacy / fallback:** if `private_key_hex` is posted instead, the server signs in memory and
+  does not store the key.
+
+## Endpoints
+
+| Endpoint | Description |
+|---|---|
+| `GET /keys/new` | Generate an Ed25519 keypair (hex) on the server. The web UI only uses this if the browser cannot generate keys itself |
+| `POST /watermark/image`, `POST /watermark/video` | Embed a signature watermark; returns the watermarked file. Send either `signature_hex` + `public_key_hex` (client-side signing, recommended) or the legacy `private_key_hex` |
+| `POST /verify/image`, `POST /verify/video` | Extract the watermark and check it against the original file + public key |
+| `POST /detect/image` | Deepfake probability for an image |
+| `POST /detect/video` | Samples `frames_to_check` frames and aggregates their scores |
+| `GET /health` | Health check |
+
+### Detection (how it really works)
+
+- **Primary:** Sightengine `genai` model (or Hive) via HTTPS. Returns a fake probability.
+- **Fallback:** a simple FFT high-frequency-ratio heuristic when no credentials are
+  configured or the API call fails (~60 % accuracy).
+- **Cache:** results are cached by image hash in `backend/cache/`.
+- **Visualization:** the "heatmap" is a colored border and label (REAL / UNCERTAIN /
+  SUSPICIOUS / FAKE) drawn on the image. It does **not** localize manipulated regions.
+- **Video:** up to `frames_to_check` evenly spaced frames; final score =
+  `0.6 × max + 0.4 × mean` of the per-frame probabilities.
+
+Example image response:
+
 ```json
 {
   "is_fake": false,
   "fake_probability": 0.23,
   "probability_percentage": 23.0,
-  "suspicious_regions": [
-    {
-      "bbox": [100, 150, 200, 250],
-      "confidence": 0.25,
-      "confidence_percentage": 25.0
-    }
-  ],
-  "heatmap_overlay_base64": "iVBORw0KGgoAAAANSUhEUgAA...",
-  "analysis_features_count": 1
+  "confidence": 0.23,
+  "method": "sightengine_api",
+  "provider": "Sightengine",
+  "from_cache": false,
+  "processing_time": 1.2,
+  "heatmap_overlay_base64": "iVBORw0KGgo...",
+  "warning": null
 }
 ```
 
-### Video Detection
-```bash
-curl -X POST "http://localhost:8000/detect/video" \
-  -F "file=@test_video.mp4" \
-  -F "frames_to_check=10"
-```
+## Stored data
+Under `backend/storage/` the service saves watermarked outputs and JSON metadata
+(original filename, SHA-256, public key, signature, watermark parameters) plus
+detection results. **Private keys are never stored** – the user must keep them.
+`storage/` and `cache/` are git-ignored.
 
-**Response**:
-```json
-{
-  "is_fake": false,
-  "fake_probability": 0.15,
-  "probability_percentage": 15.0,
-  "overall_confidence": 0.12,
-  "frames_analyzed": 10,
-  "frame_results": [
-    {
-      "frame_number": 0,
-      "fake_probability": 0.1,
-      "probability_percentage": 10.0,
-      "is_fake": false,
-      "suspicious_regions_count": 0
-    }
-  ]
-}
-```
-
-## Frontend Integration
-
-The frontend includes a new "Deepfake Detection" card with:
-- Media type selector (Image/Video)
-- File upload interface
-- Frame count selector (for videos)
-- Result display with probability scores
-- Heatmap visualization
-- Confidence level indicators
-
-## Microsoft STRIDE Threat Model
-
-A comprehensive STRIDE threat model has been implemented and documented in `STRIDE_THREAT_MODEL.md`. The model addresses:
-
-- **Spoofing**: Media source authentication
-- **Tampering**: Detection of unauthorized modifications
-- **Repudiation**: Audit logging and evidence preservation
-- **Information Disclosure**: Secure key and data handling
-- **Denial of Service**: Resource limits and rate limiting
-- **Elevation of Privilege**: Access control and input validation
-
-## Configuration
-
-### Detection Parameters
-- **Face Detection**: Haar Cascade (OpenCV default)
-- **Analysis Methods**: Frequency domain + Color consistency
-- **Heatmap Alpha**: 0.5 (50% overlay)
-- **Default Frames**: 10 frames for video analysis
-
-### Model Support
-- **Lightweight Mode**: Works without TensorFlow/PyTorch
-- **Optional DL Models**: Can integrate MesoNet, Xception, ResNet
-- **Fallback**: Uses frequency/color analysis if DL models unavailable
-
-## Performance Considerations
-
-### Image Processing
-- **Average Time**: 1-3 seconds per image
-- **Resolution**: Optimized for common image sizes
-- **Memory**: Efficient numpy array operations
-
-### Video Processing
-- **Frame Extraction**: Uses FFmpeg
-- **Analysis Time**: ~1 second per frame
-- **Configurable**: Adjust frames_to_check for speed/accuracy tradeoff
-
-## Future Enhancements
-
-1. **Pretrained Model Integration**
-   - MesoNet model loading
-   - Xception-based detection
-   - Fine-tuned models on government datasets
-
-2. **Advanced Features**
-   - Temporal consistency analysis for videos
-   - Multi-frame correlation
-   - Audio-visual synchronization checks
-
-3. **Performance Optimization**
-   - GPU acceleration
-   - Batch processing
-   - Caching mechanisms
+## Known limitations
+- Authentication is a single shared API key (`TRUESIGHT_API_KEY`), not per-user accounts; there are no roles or sessions.
+- The legacy `private_key_hex` and `/keys/new` paths still exist for older browsers; prefer client-side signing.
+- Rate limiting is in-memory and per process/IP (`backend/ratelimit.py`): it resets on restart,
+  is not shared across workers, and ignores `X-Forwarded-For`. Behind a reverse proxy, limit there too.
+- Detection quality depends on the third-party API; the local fallback is weak.
+- Verification requires the original file (the signature covers the original bytes).
+- `backend/deepfake_detection.py` is an earlier, unused local-model experiment kept
+  for reference; the app imports `deepfake_detection_api.py`.
+- `backend/test_api.py` is a manual smoke script; the automated suite is in `backend/tests/`.
+- Video flows are covered by a test that only runs when `ffmpeg` is installed; it has not been run in every environment.
+- Datasets such as KoDF, FaceForensics++ and DFDC are noted as possible future
+  fine-tuning data; no model is trained or fine-tuned in this project.
 
 ## Testing
-
-### Test with Sample Images
-1. Upload a test image through the web interface
-2. Check probability scores
-3. Verify heatmap visualization
-4. Review suspicious regions
-
-### Test with Videos
-1. Upload a test video
-2. Adjust frame count
-3. Review frame-by-frame results
-4. Check overall confidence
-
-## Dependencies
-
-### Required
-- `opencv-python`: Image processing and face detection
-- `numpy`: Numerical computations
-- `Pillow`: Image manipulation
-- `ffmpeg-python`: Video frame extraction
-
-### Optional
-- `tensorflow`: For TensorFlow-based models
-- `torch`: For PyTorch-based models
-- `torchvision`: For pretrained vision models
-
-## Notes
-
-- The current implementation uses lightweight detection methods that work without deep learning frameworks
-- Government datasets (KoDF, FaceForensics++) can be used for training/fine-tuning
-- The system is designed to be extensible for pretrained model integration
-- All detection results are saved to JSON files in the storage directory
+```powershell
+cd backend
+python test_api.py     # manual smoke test of the detection pipeline
+```
 
 ## References
-
-1. KoDF Dataset: https://deepbrainai-research.github.io/kodf/
-2. FaceForensics++: Academic dataset for video forensics
-3. Microsoft STRIDE: Threat modeling framework
-4. Frequency Domain Analysis: Research on deepfake detection
-
+1. KoDF: https://deepbrainai-research.github.io/kodf/
+2. FaceForensics++ (academic dataset)
+3. Microsoft STRIDE threat modeling
+4. Sightengine: https://sightengine.com/docs/synthetic-media-detection

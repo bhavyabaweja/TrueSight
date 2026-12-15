@@ -1,28 +1,34 @@
 # TrueSight
 
-TrueSight is a media authenticity toolkit that combines invisible watermarking with AI-based deepfake detection for images and video. It provides a FastAPI backend and a lightweight web frontend for watermarking media, verifying watermarks, and analyzing uploads for signs of AI manipulation.
+TrueSight is a media authenticity toolkit that combines invisible, cryptographically signed watermarking with AI-based deepfake detection for images and video. It provides a FastAPI backend and a lightweight web frontend for watermarking media, verifying watermarks, and estimating whether an upload is AI-generated or manipulated.
 
 ## Features
 
-- **Watermarking** — embed and verify invisible, cryptographically signed watermarks in images and videos (`backend/watermarking.py`)
-- **Deepfake Detection** — analyze images and video frames for deepfake indicators using cloud APIs (Hive AI, Sightengine) with a local frequency/color-analysis fallback (`backend/deepfake_detection.py`, `backend/deepfake_detection_api.py`)
-- **Suspicious Region Highlighting** — heatmap overlays showing which regions of an image triggered detection
-- **Web Frontend** — simple HTML/JS interface for uploading and reviewing results (`frontend/`)
+- **Watermarking** — embed and verify invisible Ed25519-signed watermarks (DWT-QIM) in images and videos (`backend/watermarking.py`)
+- **Client-side signing** — the web UI generates keys and signs files in the browser (WebCrypto Ed25519); the server only receives the signature and public key, never the private key
+- **Deepfake detection** — a fake-probability estimate from a cloud API (Sightengine or Hive) with a weak local frequency-analysis fallback (~60% accuracy); videos are sampled frame by frame (`backend/deepfake_detection_api.py`). The result overlay is a colored border and label, not a map of manipulated regions
+- **Safeguards** — upload size limits, per-IP rate limiting, an optional shared API key, restricted CORS, and a debug endpoint that is off by default
+- **Web frontend** — simple HTML/JS interface served by the backend (`frontend/`)
 
-See [DEEPFAKE_DETECTION_README.md](DEEPFAKE_DETECTION_README.md) for detailed API docs and detection methodology, and [STRIDE_THREAT_MODEL.md](STRIDE_THREAT_MODEL.md) for the security threat model.
+See [DEEPFAKE_DETECTION_README.md](DEEPFAKE_DETECTION_README.md) for API details, configuration and known limitations, and [STRIDE_THREAT_MODEL.md](STRIDE_THREAT_MODEL.md) for the security threat model.
 
 ## Project Structure
 
 ```
 backend/
-  main.py                    # FastAPI app and route definitions
-  watermarking.py            # Watermark embedding/verification
-  deepfake_detection.py      # Local heuristic deepfake detection
-  deepfake_detection_api.py  # Cloud API-based deepfake detection (Hive/Sightengine)
-  test_api.py                # API tests
+  main.py                    # FastAPI app, routes, limits, auth
+  watermarking.py            # Ed25519 signing + DWT-QIM watermark embed/extract
+  deepfake_detection_api.py  # Cloud API detection (Sightengine/Hive) + local fallback
+  deepfake_detection.py      # Earlier local-model experiment (not used by the app)
+  ratelimit.py               # In-memory sliding-window rate limiter
+  test_api.py                # Manual smoke script
+  tests/                     # Automated pytest suite
+  .env.example               # Configuration template
 frontend/
   index.html                 # Web UI
-requirements.txt             # Python dependencies
+requirements.txt             # Runtime dependencies
+requirements-dev.txt         # + pytest, httpx
+pytest.ini
 ```
 
 ## Setup
@@ -30,56 +36,56 @@ requirements.txt             # Python dependencies
 ### 1. Install dependencies
 
 ```bash
-python -m venv venv
-venv\Scripts\activate
+python -m venv .venv
+.venv\Scripts\activate
 pip install -r requirements.txt
 ```
 
-### 2. Configure API keys
+Video watermarking also needs the `ffmpeg` executable on your PATH.
 
-Deepfake detection uses external APIs (Hive AI and/or Sightengine). Copy the example env file and fill in your own credentials:
+### 2. Configure
+
+Copy the example env file and fill in your own credentials:
 
 ```bash
 cp backend/.env.example backend/.env
 ```
 
-Edit `backend/.env`:
+Without credentials the app still works, using the local fallback detector. All options (API provider, upload limits, rate limits, optional `TRUESIGHT_API_KEY`) are documented in `backend/.env.example` and in [DEEPFAKE_DETECTION_README.md](DEEPFAKE_DETECTION_README.md). `backend/.env` is gitignored and must never be committed.
 
-```
-API_PROVIDER=sightengine
-HIVE_API_KEY=your_hive_api_key
-SIGHTENGINE_API_USER=your_sightengine_user_id
-SIGHTENGINE_API_SECRET=your_sightengine_api_secret
-```
-
-`backend/.env` is gitignored and should never be committed.
-
-### 3. Run the backend
+### 3. Run
 
 ```bash
 cd backend
-uvicorn main:app --reload
+python main.py
 ```
 
-The API will be available at `http://localhost:8000`.
-
-### 4. Open the frontend
-
-Open `frontend/index.html` in a browser, or serve it with any static file server.
+Open `http://localhost:8000` — the backend serves the web UI. API docs are at `http://localhost:8000/docs`.
 
 ## API Overview
 
 | Endpoint | Method | Description |
 |---|---|---|
-| `/watermark/image` | POST | Embed a watermark in an image |
-| `/verify/image` | POST | Verify an image's watermark |
-| `/watermark/video` | POST | Embed a watermark in a video |
+| `/watermark/image` | POST | Embed a signature watermark in an image |
+| `/verify/image` | POST | Verify an image's watermark against the original and a public key |
+| `/watermark/video` | POST | Embed a signature watermark in a video |
 | `/verify/video` | POST | Verify a video's watermark |
-| `/detect/image` | POST | Run deepfake detection on an image |
-| `/detect/video` | POST | Run deepfake detection on a video |
-| `/health` | GET | Health check |
+| `/detect/image` | POST | Estimate deepfake probability for an image |
+| `/detect/video` | POST | Estimate deepfake probability for a video |
+| `/keys/new` | GET | Generate an Ed25519 keypair server-side (fallback for browsers without WebCrypto Ed25519) |
+| `/health` | GET | Health check; reports the active detection mode |
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest
+```
+
+The suite runs in a temporary directory, never calls external APIs, and skips the video test if `ffmpeg` is not installed.
 
 ## Security
 
-- API keys are loaded from environment variables (`backend/.env`), never hardcoded.
-- See [STRIDE_THREAT_MODEL.md](STRIDE_THREAT_MODEL.md) for the full threat model covering spoofing, tampering, repudiation, information disclosure, denial of service, and elevation of privilege.
+- API credentials are loaded from environment variables / `backend/.env`, never hardcoded.
+- Private keys are never stored; with client-side signing they never leave the browser.
+- Not production-ready as shipped: authentication is an optional single shared key, rate limiting is in-memory, HTTPS must be provided by a reverse proxy, and stored media is unencrypted. See [STRIDE_THREAT_MODEL.md](STRIDE_THREAT_MODEL.md) for the full analysis.

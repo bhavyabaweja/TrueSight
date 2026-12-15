@@ -3,6 +3,16 @@ Production-ready deepfake detection using Cloud APIs
 90-95% accuracy with fallback to local heuristics
 """
 
+import sys
+
+# The banner/log lines contain emoji; on Windows, redirected output defaults to
+# cp1252 and printing them would crash with UnicodeEncodeError at import time.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
+
 import requests
 import cv2
 import numpy as np
@@ -14,14 +24,21 @@ from typing import Dict, List, Tuple, Optional
 import tempfile
 import os
 import time
-from dotenv import load_dotenv
-
-load_dotenv(Path(__file__).resolve().parent / ".env")
 
 # Configuration
-API_PROVIDER = os.getenv("API_PROVIDER", "sightengine")  # "hive", "sightengine", or "local"
-HIVE_API_KEY = os.getenv("HIVE_API_KEY", "YOUR_API_KEY_HERE")  # Get from https://thehive.ai/
-SIGHTENGINE_API_USER = os.getenv("SIGHTENGINE_API_USER", "YOUR_USER_ID")
+# Credentials are read from environment variables (never hardcode them).
+# Optionally put them in backend/.env (see backend/.env.example) - it is git-ignored.
+try:
+    from dotenv import load_dotenv
+    load_dotenv(Path(__file__).resolve().parent / ".env")   # backend/.env
+    load_dotenv()                                            # or a .env found further up
+except ImportError:
+    pass
+
+# "hive", "sightengine", or "local". DEEPFAKE_API_PROVIDER wins; API_PROVIDER is the older name.
+API_PROVIDER = os.getenv("DEEPFAKE_API_PROVIDER") or os.getenv("API_PROVIDER") or "sightengine"
+HIVE_API_KEY = os.getenv("HIVE_API_KEY", "")  # Get from https://thehive.ai/
+SIGHTENGINE_API_USER = os.getenv("SIGHTENGINE_API_USER", "")
 SIGHTENGINE_API_SECRET = os.getenv("SIGHTENGINE_API_SECRET", "")
 
 # Cache directory
@@ -272,9 +289,9 @@ def detect_deepfake_image(img_bgr: np.ndarray) -> Dict:
     # Try API
     result = None
     
-    if API_PROVIDER == "hive" and HIVE_API_KEY != "YOUR_API_KEY_HERE":
+    if API_PROVIDER == "hive" and HIVE_API_KEY:
         result = detect_with_hive(img_bytes)
-    elif API_PROVIDER == "sightengine" and SIGHTENGINE_API_USER != "YOUR_USER_ID":
+    elif API_PROVIDER == "sightengine" and SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET:
         result = detect_with_sightengine(img_bytes)
     
     # Fallback to local if API failed
@@ -363,6 +380,15 @@ def detect_deepfake_video_bytes(video_bytes: bytes, frames_to_check: int = 5) ->
         }
 
 
+def detection_status() -> Dict:
+    """Which detection backend is active (shown in the UI; contains no secrets)."""
+    if API_PROVIDER == "hive" and HIVE_API_KEY:
+        return {"mode": "cloud", "provider": "Hive"}
+    if API_PROVIDER == "sightengine" and SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET:
+        return {"mode": "cloud", "provider": "Sightengine"}
+    return {"mode": "local", "provider": "Local heuristic"}
+
+
 def get_stats() -> Dict:
     """Get detection statistics"""
     return detection_stats.copy()
@@ -375,10 +401,10 @@ print("="*70)
 print(f"Provider: {API_PROVIDER.upper()}")
 
 if API_PROVIDER == "hive":
-    if HIVE_API_KEY == "YOUR_API_KEY_HERE":
+    if not HIVE_API_KEY:
         print("⚠️  WARNING: Hive API key not configured!")
         print("   Get your free API key: https://thehive.ai/")
-        print("   Edit deepfake_detection_api.py and add your key")
+        print("   Set the HIVE_API_KEY environment variable (or add it to .env)")
         print("   Will use local fallback (~60% accuracy)")
     else:
         print("✅ Hive API configured")
@@ -386,9 +412,10 @@ if API_PROVIDER == "hive":
         print("   Free tier: 1000 requests/month")
 
 elif API_PROVIDER == "sightengine":
-    if SIGHTENGINE_API_USER == "YOUR_USER_ID":
+    if not (SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET):
         print("⚠️  WARNING: Sightengine API not configured!")
         print("   Get your free credentials: https://sightengine.com/")
+        print("   Set SIGHTENGINE_API_USER and SIGHTENGINE_API_SECRET (or add them to .env)")
         print("   Will use local fallback (~60% accuracy)")
     else:
         print("✅ Sightengine API configured")

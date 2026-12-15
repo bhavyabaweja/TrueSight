@@ -40,7 +40,7 @@ print("\n✅ Test complete!")
 if result1['method'] == 'local_heuristic':
     print("\n⚠️  WARNING: API key not configured or API unavailable")
     print("   Using local fallback (~60% accuracy)")
-    print("   Add your Hive API key for 90%+ accuracy")
+    print("   Set SIGHTENGINE_API_USER / SIGHTENGINE_API_SECRET (see .env.example) for 90%+ accuracy")
 else:
     print("\n🎉 API working perfectly!")
     print(f"   Accuracy: 90-95%")

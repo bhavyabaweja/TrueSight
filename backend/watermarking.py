@@ -6,6 +6,7 @@ import io
 import os
 import hashlib
 import tempfile
+from fractions import Fraction
 from typing import Tuple, List
 
 import numpy as np
@@ -199,7 +200,7 @@ def embed_watermark_video_bytes(input_bytes: bytes, payload: bytes, frames_strid
             # Get video info
             probe = ffmpeg.probe(in_path)
             video_info = next(stream for stream in probe['streams'] if stream['codec_type'] == 'video')
-            original_framerate = eval(video_info['avg_frame_rate'])
+            original_framerate = float(Fraction(video_info['avg_frame_rate']))
             print(f"📊 Video info: {video_info['width']}x{video_info['height']}, {original_framerate} fps")
         except Exception as e:
             original_framerate = 25
